@@ -188,3 +188,92 @@ def write_fasta_file(path: str, records: list) -> None:
         f.write("\n\n".join(records))
         f.write("\n")
 
+def main():
+    print("=== DNA FASTA Generator ===")
+
+    batch_mode = input("Generate multiple sequences (multi-FASTA)? (y/N): ").strip().lower() in ("y", "yes")
+    n_seqs = validate_positive_int("Number of sequences: ", 1, 1000) if batch_mode else 1
+
+    length = validate_positive_int("Enter sequence length: ")
+
+    if batch_mode:
+        base_id = validate_id("Enter base sequence ID (sequences will be ID_001, ID_002, ...): ")
+    else:
+        base_id = validate_id("Enter sequence ID: ")
+
+    description = input("Enter a description of the sequence: ")  # may be empty
+    name = validate_name("Enter your name: ")
+
+    pure_seqs = []
+    display_seqs = []
+    ids = []
+
+    for k in range(n_seqs):
+        sid = f"{base_id}_{k + 1:03d}" if batch_mode else base_id
+        pure = generate_sequence(length)
+        with_name = insert_name(pure, name)
+        ids.append(sid)
+        pure_seqs.append(pure)
+        display_seqs.append(with_name)
+
+    records = [
+        format_fasta(sid, description, seq)
+        for sid, seq in zip(ids, display_seqs)
+    ]
+
+
+    primary_seq = pure_seqs[0]
+    primary_id = ids[0]
+
+    motif = input("Enter a motif to search for (or leave empty to skip): ").strip()
+    if motif:
+        if not all(c.upper() in "ACGT" for c in motif):
+            print("Warning: motif contains non-ACGT characters; searching anyway.")
+        positions = find_motif(primary_seq, motif)
+        if positions:
+            print(f"Motif '{motif.upper()}' found at {len(positions)} position(s) (1-indexed): {positions}")
+        else:
+            print(f"Motif '{motif.upper()}' not found in {primary_id}.")
+
+    add_comp = input("Add complement / reverse-complement records to FASTA? (y/N): ").strip().lower() in ("y", "yes")
+    if add_comp:
+        comp = complementary(primary_seq)
+        revcomp = reverse_complementary(primary_seq)
+        records.append(format_fasta(f"{primary_id}_complement", "complementary strand", comp))
+        records.append(format_fasta(f"{primary_id}_revcomp", "reverse complementary strand", revcomp))
+
+    do_window = input("Run sliding-window GC analysis (writes CSV)? (y/N): ").strip().lower() in ("y", "yes")
+    if do_window:
+        # Window must fit inside the sequence. Cap upper bound at length.
+        window = validate_positive_int(f"Window size [1, {length}]: ", 1, length)
+        win_results = sliding_window_gc(primary_seq, window, step=1)
+        csv_path = f"{primary_id}_gc_window.csv"
+        write_sliding_csv(win_results, csv_path)
+        print(f"Sliding-window GC data ({len(win_results)} rows) saved to: {csv_path}")
+
+    do_orf = input("Search for ORFs? (y/N): ").strip().lower() in ("y", "yes")
+    if do_orf:
+        min_len = validate_positive_int(f"Minimum ORF length in nt [3, {length}]: ", 3, length)
+        orfs = find_orfs(primary_seq, min_len)
+        if orfs:
+            print(f"Found {len(orfs)} ORF(s) on the forward strand:")
+            for o in orfs:
+                print(f"  Frame {o['frame']}: positions {o['start']}-{o['end']} (length {o['length']} nt)")
+        else:
+            print("No ORFs found at the specified minimum length.")
+
+
+    fasta_path = f"{base_id}.fasta"
+    write_fasta_file(fasta_path, records)
+    print(f"\nSequence saved to file: {fasta_path}")
+
+    if batch_mode:
+        for sid, pure in zip(ids, pure_seqs):
+            print(f"\n--- {sid} ---")
+            print_stats(calculate_stats(pure), len(pure))
+    else:
+        print_stats(calculate_stats(primary_seq), len(primary_seq))
+
+
+if __name__ == "__main__":
+    main()
